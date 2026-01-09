@@ -139,7 +139,16 @@ Mode& Analysis::compressCTU(CUData& ctu, Frame& frame, const CUGeom& cuGeom, con
 {
     m_slice = ctu.m_slice;
     m_frame = &frame;
-    m_bChromaSa8d = m_param->rdLevel >= 3;
+
+    if(m_param->optFastInterModeSelect)
+    {
+        m_bChromaSa8d = m_param->rdLevel >= 5;
+    }
+    else
+    {
+        m_bChromaSa8d = m_param->rdLevel >= 3;
+    }
+
     m_param = m_frame->m_param;
 
 #if _DEBUG || CHECKED_BUILD
@@ -1595,52 +1604,142 @@ SplitData Analysis::compressInterCU_rd0_4(const CUData& parentCTU, const CUGeom&
                 bool bTryIntra = (m_slice->m_sliceType != B_SLICE || m_param->bIntraInBFrames) && cuGeom.log2CUSize != MAX_LOG2_CU_SIZE && !((m_param->bCTUInfo & 4) && bCtuInfoCheck);
                 if (m_param->rdLevel >= 3)
                 {
-                    /* Calculate RD cost of best inter option */
-                    if ((!m_bChromaSa8d && (m_csp != X265_CSP_I400)) || (m_frame->m_fencPic->m_picCsp == X265_CSP_I400 && m_csp != X265_CSP_I400)) /* When m_bChromaSa8d is enabled, chroma MC has already been done */
+                    if (m_param->optFastInterModeSelect)
                     {
-                        uint32_t numPU = bestInter->cu.getNumPartInter(0);
-                        for (uint32_t puIdx = 0; puIdx < numPU; puIdx++)
+                        // if (!md.bestMode || bestInter->sa8dCost < md.bestMode->sa8dCost)
+                        // {
+                        //     md.bestMode = bestInter;
+                        // }
+    
+                        // if (bTryIntra || md.bestMode->sa8dCost == MAX_INT64)
+                        // {
+                        //     if (!m_param->limitReferences || splitIntra)
+                        //     {
+                        //         ProfileCounter(parentCTU, totalIntraCU[cuGeom.depth]);
+                        //         md.pred[PRED_INTRA].cu.initSubCU(parentCTU, cuGeom, qp);
+                        //         checkIntraInInter(md.pred[PRED_INTRA], cuGeom);
+                        //         if (md.pred[PRED_INTRA].sa8dCost < md.bestMode->sa8dCost)
+                        //         {
+                        //             md.bestMode = &md.pred[PRED_INTRA];
+                        //             encodeIntraInInter(*md.bestMode, cuGeom);
+                        //         }
+                        //     }
+                        //     else
+                        //     {
+                        //         ProfileCounter(parentCTU, skippedIntraCU[cuGeom.depth]);
+                        //     }
+                        // }
+    
+                        // if ((!md.bestMode->cu.m_mergeFlag[0]) && md.bestMode->cu.isInter(0))
+                        // {
+                        //     /* finally code the best mode selected from SA8D costs */
+                        //     uint32_t numPU = md.bestMode->cu.getNumPartInter(0);
+                        //     for (uint32_t puIdx = 0; puIdx < numPU; puIdx++)
+                        //     {
+                        //         PredictionUnit pu(md.bestMode->cu, cuGeom, puIdx);
+                        //         motionCompensation(md.bestMode->cu, pu, md.bestMode->predYuv, false, true);
+                        //     }
+                        //     encodeResAndCalcRdInterCU(*md.bestMode, cuGeom);
+                        // }
+                        /* SA8D choice between merge/skip, inter, bidir, and intra */
+                        if ((!md.bestMode) || (bestInter->sa8dCost < md.bestMode->sa8dCost))
                         {
-                            PredictionUnit pu(bestInter->cu, cuGeom, puIdx);
-                            motionCompensation(bestInter->cu, pu, bestInter->predYuv, false, true);
+                            md.bestMode = bestInter;
                         }
-                    }
 
-                    if (!chooseMerge)
-                    {
-                        encodeResAndCalcRdInterCU(*bestInter, cuGeom);
-                        checkBestMode(*bestInter, depth);
-
-                        /* If BIDIR is available and within 17/16 of best inter option, choose by RDO */
-                        if (m_slice->m_sliceType == B_SLICE && md.pred[PRED_BIDIR].sa8dCost != MAX_INT64 &&
-                            md.pred[PRED_BIDIR].sa8dCost * 16 <= bestInter->sa8dCost * 17)
+                        if ((m_slice->m_sliceType == B_SLICE) && (md.pred[PRED_BIDIR].sa8dCost < md.bestMode->sa8dCost))
                         {
-                            uint32_t numPU = md.pred[PRED_BIDIR].cu.getNumPartInter(0);
-                            if (m_frame->m_fencPic->m_picCsp == X265_CSP_I400 && m_csp != X265_CSP_I400)
+                            md.bestMode = &md.pred[PRED_BIDIR];
+                        }
+      
+                        if ((bTryIntra || md.bestMode->sa8dCost == MAX_INT64))
+                        {
+                            if (!m_param->limitReferences || splitIntra)
+                            {
+                                ProfileCounter(parentCTU, totalIntraCU[cuGeom.depth]);
+                                md.pred[PRED_INTRA].cu.initSubCU(parentCTU, cuGeom, qp);
+                                checkIntraInInter(md.pred[PRED_INTRA], cuGeom);
+                                if (md.pred[PRED_INTRA].sa8dCost < md.bestMode->sa8dCost)
+                                {
+                                    md.bestMode = &md.pred[PRED_INTRA];
+                                    encodeIntraInInter(*md.bestMode, cuGeom);
+                                }
+                            }
+                            else
+                            {
+                                ProfileCounter(parentCTU, skippedIntraCU[cuGeom.depth]);
+                            }
+                        }
+
+                        /* finally code the best mode selected by SA8D costs:*/
+                        if (md.bestMode->cu.m_mergeFlag[0] && (md.bestMode->cu.m_partSize[0] == SIZE_2Nx2N))
+                        {
+                            /* prediction already generated for this CU, and if rd level
+                            * is not 0, it is already fully encoded */
+                        }
+                        else if (md.bestMode->cu.isInter(0))
+                        {
+                            uint32_t numPU = md.bestMode->cu.getNumPartInter(0);
+                            if (m_csp != X265_CSP_I400)
+                            {
                                 for (uint32_t puIdx = 0; puIdx < numPU; puIdx++)
                                 {
-                                    PredictionUnit pu(md.pred[PRED_BIDIR].cu, cuGeom, puIdx);
-                                    motionCompensation(md.pred[PRED_BIDIR].cu, pu, md.pred[PRED_BIDIR].predYuv, true, true);
+                                    PredictionUnit pu(md.bestMode->cu, cuGeom, puIdx);
+                                    motionCompensation(md.bestMode->cu, pu, md.bestMode->predYuv, false, true);
                                 }
-                            encodeResAndCalcRdInterCU(md.pred[PRED_BIDIR], cuGeom);
-                            checkBestMode(md.pred[PRED_BIDIR], depth);
-                        }
+                            }
+                            encodeResAndCalcRdInterCU(*md.bestMode, cuGeom);
+                        }  
                     }
-
-                    if ((bTryIntra && md.bestMode->cu.getQtRootCbf(0)) ||
-                        md.bestMode->sa8dCost == MAX_INT64)
+                    else
                     {
-                        if (!m_param->limitReferences || splitIntra)
+                        /* Calculate RD cost of best inter option */
+                        if ((!m_bChromaSa8d && (m_csp != X265_CSP_I400)) || (m_frame->m_fencPic->m_picCsp == X265_CSP_I400 && m_csp != X265_CSP_I400)) /* When m_bChromaSa8d is enabled, chroma MC has already been done */
                         {
-                            ProfileCounter(parentCTU, totalIntraCU[cuGeom.depth]);
-                            md.pred[PRED_INTRA].cu.initSubCU(parentCTU, cuGeom, qp);
-                            checkIntraInInter(md.pred[PRED_INTRA], cuGeom);
-                            encodeIntraInInter(md.pred[PRED_INTRA], cuGeom);
-                            checkBestMode(md.pred[PRED_INTRA], depth);
+                            uint32_t numPU = bestInter->cu.getNumPartInter(0);
+                            for (uint32_t puIdx = 0; puIdx < numPU; puIdx++)
+                            {
+                                PredictionUnit pu(bestInter->cu, cuGeom, puIdx);
+                                motionCompensation(bestInter->cu, pu, bestInter->predYuv, false, true);
+                            }
                         }
-                        else
+
+                        if (!chooseMerge)
                         {
-                            ProfileCounter(parentCTU, skippedIntraCU[cuGeom.depth]);
+                            encodeResAndCalcRdInterCU(*bestInter, cuGeom);
+                            checkBestMode(*bestInter, depth);
+
+                            /* If BIDIR is available and within 17/16 of best inter option, choose by RDO */
+                            if (m_slice->m_sliceType == B_SLICE && md.pred[PRED_BIDIR].sa8dCost != MAX_INT64 &&
+                                md.pred[PRED_BIDIR].sa8dCost * 16 <= bestInter->sa8dCost * 17)
+                            {
+                                uint32_t numPU = md.pred[PRED_BIDIR].cu.getNumPartInter(0);
+                                if (m_frame->m_fencPic->m_picCsp == X265_CSP_I400 && m_csp != X265_CSP_I400)
+                                    for (uint32_t puIdx = 0; puIdx < numPU; puIdx++)
+                                    {
+                                        PredictionUnit pu(md.pred[PRED_BIDIR].cu, cuGeom, puIdx);
+                                        motionCompensation(md.pred[PRED_BIDIR].cu, pu, md.pred[PRED_BIDIR].predYuv, true, true);
+                                    }
+                                encodeResAndCalcRdInterCU(md.pred[PRED_BIDIR], cuGeom);
+                                checkBestMode(md.pred[PRED_BIDIR], depth);
+                            }
+                        }
+
+                        if ((bTryIntra && md.bestMode->cu.getQtRootCbf(0)) ||
+                            md.bestMode->sa8dCost == MAX_INT64)
+                        {
+                            if (!m_param->limitReferences || splitIntra)
+                            {
+                                ProfileCounter(parentCTU, totalIntraCU[cuGeom.depth]);
+                                md.pred[PRED_INTRA].cu.initSubCU(parentCTU, cuGeom, qp);
+                                checkIntraInInter(md.pred[PRED_INTRA], cuGeom);
+                                encodeIntraInInter(md.pred[PRED_INTRA], cuGeom);
+                                checkBestMode(md.pred[PRED_INTRA], depth);
+                            }
+                            else
+                            {
+                                ProfileCounter(parentCTU, skippedIntraCU[cuGeom.depth]);
+                            }
                         }
                     }
                 }

@@ -365,6 +365,7 @@ void x265_param_default(x265_param* param)
     /* SVT Hevc Encoder specific params */
     param->bEnableSvtHevc = 0;
     param->svtHevcParam = NULL;
+    param->optFastInterModeSelect    = 0;
 
 #ifdef SVT_HEVC
     param->svtHevcParam = svtParam;
@@ -472,6 +473,7 @@ int x265_param_default_preset(x265_param* param, const char* preset, const char*
             param->qnOptBAdaptive                      = 1;
             param->qnOptBAdaptive7                     = 0; 
             param->qnOptBRef                           = 1;
+            param->optFastInterModeSelect              = 1;
             if (param->qnOptBAdaptive)
             {
                 param->bFrameAdaptive = X265_B_ADAPT_QN;
@@ -1709,14 +1711,15 @@ int x265_check_params(x265_param* param)
           "Valid quality based range: -qpBDOffsetY to 51");
     if (param->qnOptBAdaptive)
     {
-        CHECK(param->bFrameAdaptive < 0 || param->bFrameAdaptive > 4,
-            "Valid adaptive b scheduling values 0 - none, 1 - fast, 2 - full,3 - qiniu");
+        CHECK(param->bFrameAdaptive < 0 || param->bFrameAdaptive >= 4,
+            "Valid adaptive b scheduling values 0 - none, 1 - fast, 2 - full,3 ");
     }
 
     if (param->qnOptBAdaptive7)
     {
-        CHECK(param->bFrameAdaptive < 0 || param->bFrameAdaptive > 5,
-            "Valid adaptive b scheduling values 0 - none, 1 - fast, 2 - full,3 - qiniu");
+        CHECK(param->bFrameAdaptive < 0 || param->bFrameAdaptive >= 5,
+            "Valid adaptive b scheduling values 0 - none, 1 - fast, 2 - full,3 ");
+        param->qnOptBAdaptive = 0;
     }
     else if (0 == param->qnOptBAdaptive)
     {
@@ -2347,6 +2350,7 @@ void x265_copy_params(x265_param* dst, x265_param* src)
     dst->qnOptBAdaptive                      = src->qnOptBAdaptive;
     dst->qnOptBAdaptive7                     = src->qnOptBAdaptive7; 
     dst->qnOptBRef                           = src->qnOptBRef;
+    dst->optFastInterModeSelect            = src->optFastInterModeSelect;
 
     dst->bEnableWavefront = src->bEnableWavefront;
     dst->bDistributeModeAnalysis = src->bDistributeModeAnalysis;

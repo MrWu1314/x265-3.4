@@ -1913,6 +1913,7 @@ typedef struct x265_param
     int      qnOptBAdaptive;
     int      qnOptBAdaptive7; 
     int      qnOptBRef;
+    int      optFastInterModeSelect;
 } x265_param;
 
 /* x265_param_alloc:
