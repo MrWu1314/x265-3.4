@@ -289,7 +289,34 @@ void determineLevel(const x265_param &param, VPS& vps)
  * circumstances it will be quite noisy */
 bool enforceLevel(x265_param& param, VPS& vps)
 {
-    vps.numReorderPics = (param.bBPyramid && param.bframes > 1) ? 2 : !!param.bframes;
+    if (param.qnOptBRef)
+    {
+        if(param.bBPyramid && param.bframes > 1)
+        {
+            vps.numReorderPics = 2;
+            if(param.bframes >= 16)
+            {
+                vps.numReorderPics = 5;
+            }
+            else if(param.bframes >= 8)
+            {
+                vps.numReorderPics = 4;
+            }
+            else if(param.bframes > 3)
+            {
+                vps.numReorderPics = 3;
+            }
+        }
+        else
+        {
+            vps.numReorderPics = !!param.bframes;
+        }
+    }
+    else
+    {
+        vps.numReorderPics = (param.bBPyramid && param.bframes > 1) ? 2 : !!param.bframes;
+    }
+
     vps.maxDecPicBuffering = X265_MIN(MAX_NUM_REF, X265_MAX(vps.numReorderPics + 2, (uint32_t)param.maxNumReferences) + 1);
 
     /* no level specified by user, just auto-detect from the configuration */

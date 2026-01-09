@@ -47,6 +47,15 @@ public:
     PicList            m_freeList;
     FrameData*         m_frameDataFreeList;
 
+    unsigned int firstLastPoc[2];
+    unsigned int lastRef;
+    unsigned int firstBref;
+    unsigned int midB;
+    unsigned int firstRef ;
+    unsigned int gap ;
+    unsigned int currIndx;
+    int bQnOptBRef;
+
     DPB(x265_param *param)
     {
         m_lastIDR = 0;
@@ -67,6 +76,19 @@ public:
         m_frameDataFreeList = NULL;
         m_bOpenGOP = param->bOpenGOP;
         m_bTemporalSublayer = !!param->bEnableTemporalSubLayers;
+
+        bQnOptBRef = param->qnOptBRef;
+        
+        if (param->qnOptBRef)
+        {
+            firstLastPoc[0] = firstLastPoc[1] = 0;
+            lastRef = 0;
+            firstBref = 0;
+            midB = 0;
+            firstRef = 0;
+            gap = 0;
+            currIndx = 0;
+        } 
     }
 
     ~DPB();

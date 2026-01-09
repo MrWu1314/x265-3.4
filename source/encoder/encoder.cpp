@@ -3786,8 +3786,39 @@ void Encoder::configure(x265_param *p)
         x265_log(p, X265_LOG_WARNING, "B frames not enabled, temporal sublayer disabled\n");
         p->bEnableTemporalSubLayers = 0;
     }
+    
+    if (p->qnOptBRef) 
+    {
+        if(p->bBPyramid && p->bframes >= 1)
+        {
+            m_bframeDelay = 2;
 
-    m_bframeDelay = p->bframes ? (p->bBPyramid ? 2 : 1) : 0;
+            if(p->bframes >= 16)
+            {
+                m_bframeDelay = 5;
+            }
+            else if(p->bframes >= 8)
+            {
+                m_bframeDelay = 4;
+            }
+            else if(p->bframes > 3)
+            {
+                m_bframeDelay = 3;
+            }
+        }
+        else
+        {
+            m_bframeDelay = 0;
+            if(p->bframes)
+            {
+                m_bframeDelay = 1;
+            }  
+        }
+    }
+    else
+    {
+        m_bframeDelay = p->bframes ? (p->bBPyramid ? 2 : 1) : 0;
+    }
 
     p->bFrameBias = X265_MIN(X265_MAX(-90, p->bFrameBias), 100);
     p->scenecutBias = (double)(p->scenecutBias / 100);

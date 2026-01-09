@@ -181,6 +181,11 @@ void DPB::prepareEncode(Frame *newFrame)
     else
         slice->m_numRefIdx[0] = X265_MIN(newFrame->m_param->maxNumReferences, slice->m_rps.numberOfNegativePictures); // Ensuring L0 contains just the -ve POC
     slice->m_numRefIdx[1] = X265_MIN(newFrame->m_param->bBPyramid ? 2 : 1, slice->m_rps.numberOfPositivePictures);
+
+    if(newFrame->m_param->qnOptBRef && (B_SLICE == slice->m_sliceType))
+    {
+         slice->m_numRefIdx[0] =  slice->m_numRefIdx[1] = 1;
+    }
     slice->setRefPicList(m_picList);
 
     X265_CHECK(slice->m_sliceType != B_SLICE || slice->m_numRefIdx[1], "B slice without L1 references (non-fatal)\n");
@@ -220,31 +225,176 @@ void DPB::prepareEncode(Frame *newFrame)
 
 void DPB::computeRPS(int curPoc, bool isRAP, RPS * rps, unsigned int maxDecPicBuffer)
 {
-    unsigned int poci = 0, numNeg = 0, numPos = 0;
-
-    Frame* iterPic = m_picList.first();
-
-    while (iterPic && (poci < maxDecPicBuffer - 1))
+    if (bQnOptBRef)
     {
-        if ((iterPic->m_poc != curPoc) && iterPic->m_encData->m_bHasReferences)
+        unsigned int poci = 0, numNeg = 0, numPos = 0,mid_indx = 0,sliceType = 0;
+
+        Frame* iterPic = m_picList.first();
+        Frame* iterPPic = m_picList.last()->m_prev;
+
+        if(X265_TYPE_I == m_picList.getPOC(curPoc)->m_lowres.sliceType
+           || X265_TYPE_IDR == m_picList.getPOC(curPoc)->m_lowres.sliceType
+           || X265_TYPE_P == m_picList.getPOC(curPoc)->m_lowres.sliceType) 
         {
-            if ((m_lastIDR >= curPoc) || (m_lastIDR <= iterPic->m_poc))
+            if(curPoc == 0 && currIndx > 1)
             {
+                currIndx  = 0;
+                firstLastPoc[0] = firstLastPoc[1] = 0;
+                midB      = 0;
+                gap       = 0;
+                firstBref = 0;
+                x265_log(NULL, X265_LOG_ERROR,"curPoc is %d,firstRef %d,lastRef %d !!!!!\n",curPoc,firstRef,lastRef);
+            }
+            if(currIndx > 1)
+            {
+                currIndx = 1;
+                firstLastPoc[0] = firstLastPoc[1];//last 变first 
+            }
+            firstLastPoc[currIndx] = curPoc;
+            currIndx++;
+       
+            firstRef = firstLastPoc[0];//第一个参考帧
+            lastRef  = firstLastPoc[1];//最后一个参考帧
+            if(currIndx > 1)
+            {
+                firstBref = 0;
+            }
+            //x265_log(NULL, X265_LOG_DEBUG,"curPoc is %d,firstRef %d,lastRef %d ;curr is X265_TYPE_I/P \n",curPoc,firstRef,lastRef);
+        }
+    
+        if(firstBref == 0 && X265_TYPE_BREF == m_picList.getPOC(curPoc)->m_lowres.sliceType)
+        {
+            if(curPoc - firstRef != 16)//当Bframes为16则firstRef不为16
+            {
+                firstBref = curPoc;//当前序列组的第一个编码的B ref 如（P0 B1 B2 B3 B4 B5 P6）firstBref为B3
+                midB = curPoc;
+           
+                gap = midB - firstRef;
+            }
+        }
+        mid_indx = midB;
+
+        sliceType = m_picList.getPOC(curPoc)->m_lowres.sliceType;//X265_TYPE_BREF
+        if(IS_X265_TYPE_B(sliceType) && (curPoc < firstRef || curPoc > lastRef))
+        {
+            x265_log(NULL, X265_LOG_ERROR,"sliceType %d,curPoc %d,firstRef %d,lastRef %d\n",sliceType,curPoc,firstRef,lastRef);
+        }
+        if (sliceType == X265_TYPE_P )
+        {
+            while (iterPic && (poci < maxDecPicBuffer - 1))
+            {
+                if ((iterPic->m_poc != curPoc) && iterPic->m_encData->m_bHasReferences)
+                {
+                    if ((m_lastIDR >= curPoc) || (m_lastIDR <= iterPic->m_poc))
+                    {
+                        if (iterPic ->m_lowres.sliceType == X265_TYPE_P
+                            || iterPic ->m_lowres.sliceType == X265_TYPE_I
+                            || iterPic ->m_lowres.sliceType == X265_TYPE_IDR)
+                        {
+                            rps->poc[poci] = iterPic->m_poc;
+                            rps->deltaPOC[poci] = rps->poc[poci] - curPoc;
+                            (rps->deltaPOC[poci] < 0) ? numNeg++ : numPos++;
+                            rps->bUsed[poci] = !isRAP;
+                            poci++;
+                        }
+                    }
+                }
+                iterPic = iterPic->m_next;
+            }
+
+            iterPic = m_picList.last();
+            while (iterPic && (poci < maxDecPicBuffer - 1))
+            {
+                if ((iterPic->m_poc != curPoc) && iterPic->m_encData->m_bHasReferences)
+                {
+                    if ((m_lastIDR >= curPoc) || (m_lastIDR <= iterPic->m_poc))
+                    {
+                        if (iterPic ->m_lowres.sliceType == X265_TYPE_BREF)
+                        {
+                            rps->poc[poci] = iterPic->m_poc;
+                            rps->deltaPOC[poci] = rps->poc[poci] - curPoc;
+                            (rps->deltaPOC[poci] < 0) ? numNeg++ : numPos++;
+                            rps->bUsed[poci] = !isRAP;
+                            poci++;
+                            // TODO: 需要结合参考帧的数目，或者修改这里，或者修改setreflist
+                            break; //假设只有3帧参考真
+                        }
+                    }
+                }
+                iterPic = iterPic->m_prev;
+            }
+        }
+        else
+        {
+            while (iterPic && (poci < maxDecPicBuffer - 1))
+            {
+                if ((iterPic->m_poc != curPoc) && iterPic->m_encData->m_bHasReferences)
+                {
+                    if ((m_lastIDR >= curPoc) || (m_lastIDR <= iterPic->m_poc))
+                    {
+                        if((sliceType == X265_TYPE_B && IS_X265_TYPE_B(iterPic->m_lowres.sliceType) && curPoc < mid_indx && iterPic->m_poc > mid_indx)//前/后向只参考就近的一个B
+                        || (sliceType == X265_TYPE_B && IS_X265_TYPE_B(iterPic->m_lowres.sliceType) && curPoc > mid_indx && iterPic->m_poc < mid_indx)
+                        || (gap >=8 && sliceType == X265_TYPE_BREF && IS_X265_TYPE_B(iterPic->m_lowres.sliceType) && iterPic->m_poc > mid_indx && curPoc < mid_indx)//8 之前的不参考8之后的b帧
+                        || (gap >=8 && sliceType == X265_TYPE_BREF && curPoc > mid_indx && IS_X265_TYPE_B(iterPic->m_lowres.sliceType) && iterPic->m_poc < mid_indx) //8 之后的不参考8之前的b帧
+                        || (curPoc >=maxDecPicBuffer && sliceType == X265_TYPE_BREF && curPoc < mid_indx && IS_X265_TYPE_B(iterPic->m_lowres.sliceType) && iterPic->m_poc < curPoc-maxDecPicBuffer-1) // 防止参考不到最近的帧
+                        || (curPoc >=maxDecPicBuffer && sliceType == X265_TYPE_B && curPoc < mid_indx && IS_X265_TYPE_B(iterPic->m_lowres.sliceType) && iterPic->m_poc <= curPoc-(maxDecPicBuffer-1)/2) // 防止参考不到最近的帧
+                        )
+                        {
+                            //next frame;
+                        }
+                        else
+                        {
+                            rps->poc[poci] = iterPic->m_poc;
+                            rps->deltaPOC[poci] = rps->poc[poci] - curPoc;
+                            (rps->deltaPOC[poci] < 0) ? numNeg++ : numPos++;
+                            rps->bUsed[poci] = !isRAP;
+                            poci++;
+                        }
+                    }
+                }
+                iterPic = iterPic->m_next;
+            }
+        }
+
+        rps->numberOfPictures = poci;
+        rps->numberOfPositivePictures = numPos;
+        rps->numberOfNegativePictures = numNeg;
+        if(IS_X265_TYPE_B(sliceType) && (numPos==0 || numNeg == 0))
+        {
+            x265_log(NULL, X265_LOG_ERROR,"curPoc %d,lastRef %d,firstBref %d,midB %d,firstRef %d,gap %d\n",curPoc,lastRef,firstBref,midB,firstRef,gap);
+            x265_log(NULL, X265_LOG_ERROR,"first poc %d,last poc %d\n",m_picList.first()->m_poc,m_picList.last()->m_poc);
+        }
+
+        rps->sortDeltaPOC();
+    }
+    else
+    {
+        unsigned int poci = 0, numNeg = 0, numPos = 0;
+
+        Frame* iterPic = m_picList.first();
+
+        while (iterPic && (poci < maxDecPicBuffer - 1))
+        {
+            if ((iterPic->m_poc != curPoc) && iterPic->m_encData->m_bHasReferences)
+            {
+                if ((m_lastIDR >= curPoc) || (m_lastIDR <= iterPic->m_poc))
+                {
                     rps->poc[poci] = iterPic->m_poc;
                     rps->deltaPOC[poci] = rps->poc[poci] - curPoc;
                     (rps->deltaPOC[poci] < 0) ? numNeg++ : numPos++;
                     rps->bUsed[poci] = !isRAP;
                     poci++;
+                }
             }
+            iterPic = iterPic->m_next;
         }
-        iterPic = iterPic->m_next;
+
+        rps->numberOfPictures = poci;
+        rps->numberOfPositivePictures = numPos;
+        rps->numberOfNegativePictures = numNeg;
+
+        rps->sortDeltaPOC();
     }
-
-    rps->numberOfPictures = poci;
-    rps->numberOfPositivePictures = numPos;
-    rps->numberOfNegativePictures = numNeg;
-
-    rps->sortDeltaPOC();
 }
 
 /* Marking reference pictures when an IDR/CRA is encountered. */
