@@ -1401,6 +1401,31 @@ void PreLookaheadGroup::processTasks(int workerThreadID)
     m_lock.release();
 }
 
+uint8_t bframesIndx_HM[X265_BFRAME_MAX+1][X265_BFRAME_MAX+2] = 
+{
+    {0,1}, //bframes == 0;
+    {0,2,1}, //bframes == 1;
+    {0,3,2,1}, //bframes == 2;
+    {0,4,2,1,3}, //bframes == 3;
+  //-2-1 0 1 2 3 4 5 6                  dts, m_bframeDelay = 2
+    {0,5,4,2,1,3}, //bframes == 4;
+    {0,6,4,2,1,3,5}, //bframes == 5;
+    {0,7,4,2,1,3,6,5}, //bframes == 6;
+    {0,8,4,2,1,3,6,5,7}, //bframes == 7;
+  //  -2-1 0 1 2 3 4 5 6   7 8 9  10 11 12 13 14 15   dts m_bframeDelay = 3
+    {0,9,8,4,2,1,3,6,5,7}, //bframes == 8;
+    {0,10,8,4,2,1,3,6,5,7,9}, //bframes == 9;
+    {0,11,8,4,2,1,3,6,5,7,10,9}, //bframes == 10;
+    {0,12,8,4,2,1,3,6,5,7,10,9,11}, //bframes == 11;
+    {0,13,8,4,2,1,3,6,5,7,12,10,9,11}, //bframes == 12;
+    {0,14,8,4,2,1,3,6,5,7,12,10,9,11,13}, //bframes == 13;
+    {0,15,8,4,2,1,3,6,5,7,12,10,9,11,14,13}, //bframes == 14;
+    {0,16,8,4,2,1,3,6,5,7,12,10,9,11,14,13,15}, //bframes == 15;
+  //     -2-1 0 1 2 3 4 5 6   7 8 9  10 11 12 13 14 15           dts  m_bframeDelay = 4
+    {0,17,16,8,4,2,1,3,6,5,7,12,10,9,11,14,13,15}  //bframes == 16;
+  //        -2-1 0 1 2 3 4 5 6   7 8 9  10 11 12 13 14 15   dts m_bframeDelay = 5
+}; 
+
 /* called by API thread or worker thread with inputQueueLock acquired */
 void Lookahead::slicetypeDecide()
 {
@@ -1647,8 +1672,19 @@ void Lookahead::slicetypeDecide()
     /* insert a bref into the sequence */
     if (m_param->bBPyramid && bframes > 1 && !brefs)
     {
-        list[bframes / 2]->m_lowres.sliceType = X265_TYPE_BREF;
-        brefs++;
+        if (m_param->qnOptBRef)
+        {
+            for(int i = 1;i < bframes;i+=2)
+            {
+                list[i]->m_lowres.sliceType = X265_TYPE_BREF;
+                brefs++;
+            }
+        }
+        else
+        {
+            list[bframes / 2]->m_lowres.sliceType = X265_TYPE_BREF;
+            brefs++;
+        }
     }
     /* calculate the frame costs ahead of time for estimateFrameCost while we still have lowres */
     if (m_param->rc.rateControlMode != X265_RC_CQP)
@@ -1716,26 +1752,55 @@ void Lookahead::slicetypeDecide()
     list[bframes]->m_reorderedPts = pts[idx++];
     m_outputQueue.pushBack(*list[bframes]);
     /* Add B-ref frame next to P frame in output queue, the B-ref encode before non B-ref frame */
-    if (brefs)
+
+    if (m_param->qnOptBRef)
     {
+        if(brefs)
+        {
+            for(int i = 0;i < bframes;i++)
+            {
+                int indx = bframesIndx_HM[bframes][i+2] - 1;
+                list[indx]->m_reorderedPts = pts[idx++];
+                m_outputQueue.pushBack(*list[indx]);
+            }
+        }
+        else
+        {
+            /* add B frames to output queue */
+            for (int i = 0; i < bframes; i++)
+            {
+                /* push all the B frames into output queue except B-ref, which already pushed into output queue */
+                if (list[i]->m_lowres.sliceType != X265_TYPE_BREF)
+                {
+                    list[i]->m_reorderedPts = pts[idx++];
+                    m_outputQueue.pushBack(*list[i]);
+                }
+            }
+        }
+    }
+    else 
+    {
+        if (brefs)
+        {
+            for (int i = 0; i < bframes; i++)
+            {
+                if (list[i]->m_lowres.sliceType == X265_TYPE_BREF)
+                {
+                    list[i]->m_reorderedPts = pts[idx++];
+                    m_outputQueue.pushBack(*list[i]);
+                }
+            }
+        }
+
+        /* add B frames to output queue */
         for (int i = 0; i < bframes; i++)
         {
-            if (list[i]->m_lowres.sliceType == X265_TYPE_BREF)
+            /* push all the B frames into output queue except B-ref, which already pushed into output queue */
+            if (list[i]->m_lowres.sliceType != X265_TYPE_BREF)
             {
                 list[i]->m_reorderedPts = pts[idx++];
                 m_outputQueue.pushBack(*list[i]);
             }
-        }
-    }
-
-    /* add B frames to output queue */
-    for (int i = 0; i < bframes; i++)
-    {
-        /* push all the B frames into output queue except B-ref, which already pushed into output queue */
-        if (list[i]->m_lowres.sliceType != X265_TYPE_BREF)
-        {
-            list[i]->m_reorderedPts = pts[idx++];
-            m_outputQueue.pushBack(*list[i]);
         }
     }
 
@@ -2056,6 +2121,145 @@ void Lookahead::slicetypeAnalyse(Lowres **frames, bool bKeyframe)
             }
             frames[numFrames]->sliceType = X265_TYPE_P;
         }
+        else if (m_param->qnOptBAdaptive && m_param->bFrameAdaptive == X265_B_ADAPT_QN)
+        {
+            #define IS_X265_TYPE_AUTO_OR_B(x) ((x)==X265_TYPE_AUTO || IS_X265_TYPE_B(x))
+            #define COST_MAX64 (1LL << 62)
+            int last_nonb = 0;
+            int min_bframes = m_param->bframes >= 7 ? 3:(m_param->bframes> 3 ? 1:0);
+            int num_bframes = m_param->bframes;
+            char path[X265_BFRAME_MAX+1];
+            for( int j = 1; j < numFrames; j++ )
+            {
+                if( j-1 > 0 && IS_X265_TYPE_B( frames[j-1]->sliceType ) )
+                    num_bframes--;
+                else
+                {
+                    last_nonb = j-1;
+                    num_bframes = m_param->bframes;
+                }
+                if( !num_bframes )
+                {
+                    if( IS_X265_TYPE_AUTO_OR_B( frames[j]->sliceType ) )
+                        frames[j]->sliceType = X265_TYPE_P;
+                    continue;
+                }
+
+                if( frames[j]->sliceType != X265_TYPE_AUTO )
+                    continue;
+
+                if( IS_X265_TYPE_B( frames[j+1]->sliceType ) )
+                {
+                    frames[j]->sliceType = X265_TYPE_P;
+                    continue;
+                }
+   
+                int bframes = j - last_nonb - 1;
+                memset( path, 'B', bframes );
+                strcpy( path+bframes, "PP" );
+
+                uint64_t cost_p = m_param->qnOptBRef ? slicetypePathCostQN(frames+last_nonb, path, COST_MAX64 ) : slicetypePathCost(frames+last_nonb, path, COST_MAX64 );
+
+                strcpy( path+bframes, "BP" );
+
+                uint64_t cost_b = m_param->qnOptBRef ? slicetypePathCostQN(frames+last_nonb, path, cost_p ) : slicetypePathCost(frames+last_nonb, path, cost_p );
+
+                if( cost_b <= cost_p )
+                {
+                    frames[j]->sliceType = X265_TYPE_B;
+                }
+                else
+                {
+                    if(j- last_nonb <= min_bframes && frames[j]->intraMbs[j-last_nonb] > 0)
+                    {
+                        frames[j]->sliceType = X265_TYPE_B;
+                    }
+                    else
+                    {
+                        frames[j]->sliceType = X265_TYPE_P;
+                    }
+                } 
+            }
+            frames[numFrames]->sliceType = X265_TYPE_P;
+            numBFrames = 0;
+            while (numBFrames < numFrames && IS_X265_TYPE_B(frames[numBFrames + 1]->sliceType))
+                numBFrames++;
+        }
+        else if (m_param->qnOptBAdaptive7 && m_param->bFrameAdaptive == X265_B_ADAPT_7_QN)
+        {
+            #define IS_X265_TYPE_AUTO_OR_B(x) ((x)==X265_TYPE_AUTO || IS_X265_TYPE_B(x))
+            #define COST_MAX64 (1LL << 62)
+            int last_nonb = 0;
+            int  num_bframes = m_param->bframes;
+            int  obj_bframes = num_bframes;
+            int  min_bframes = num_bframes / 2;
+            int  cur_bframes = 0;
+            char path16[2][X265_BFRAME_MAX+1]={"BBBBBBBPBBBBBBBP","BBBBBBBBBBBBBBBP"};
+            char path8[2][X265_BFRAME_MAX+1]={"BBBPBBBP","BBBBBBBP"};
+            int  startCalc = 0;
+          
+            for( int j = 1; j < numFrames; j++ )
+            {
+                if (X265_TYPE_AUTO != frames[j]->sliceType)
+                {
+                    frames[j]->sliceType = X265_TYPE_AUTO;
+                }
+                if (cur_bframes == obj_bframes)
+                {
+                    startCalc = 1;
+                    frames[j]->sliceType = X265_TYPE_P;
+                }
+                if (X265_TYPE_AUTO == frames[j]->sliceType)
+                {
+                    frames[j]->sliceType = X265_TYPE_B;
+                    cur_bframes++;
+                }
+                if (startCalc)
+                {
+                    if (num_bframes == 15 )
+                    {
+                        uint64_t cost16_p = slicetypePathCostQN15(frames + last_nonb, path16[0], COST_MAX64 );
+                        uint64_t cost16_b = slicetypePathCostQN15(frames + last_nonb, path16[1], COST_MAX64 );
+                        if( cost16_p <= cost16_b )
+                        {
+                            frames[j - min_bframes - 1]->sliceType = X265_TYPE_P;
+                            // 对左右两个8帧比较，是否需要
+                            for (int i = 0; i< 2; i++)
+                            {
+                                uint64_t cost8_p = slicetypePathCostQN7(frames + last_nonb + i * 8, path8[0], COST_MAX64 );
+                      
+                                uint64_t cost8_b = slicetypePathCostQN7(frames + last_nonb + i * 8, path8[1], COST_MAX64 );
+
+                                if( cost8_p <= cost8_b )
+                                {
+                                    frames[last_nonb + 4 + i * 8]->sliceType = X265_TYPE_P;
+                                }
+                                
+                            }
+                            
+                        }
+                    } else
+                    {
+                        uint64_t cost8_p = slicetypePathCostQN7(frames + last_nonb, path8[0], COST_MAX64 );
+                        uint64_t cost8_b = slicetypePathCostQN7(frames + last_nonb, path8[1], COST_MAX64 );
+
+                        if( cost8_p <= cost8_b )
+                        {
+                            frames[j - min_bframes - 1]->sliceType = X265_TYPE_P;;
+                        }
+                        
+                    }
+                    startCalc   = 0;
+                    cur_bframes = 0;
+                    last_nonb   = j;
+                }
+            }
+
+            frames[numFrames]->sliceType = X265_TYPE_P;
+            numBFrames = 0;
+            while (numBFrames < numFrames && IS_X265_TYPE_B(frames[numBFrames + 1]->sliceType))
+                numBFrames++;
+        }
         else if (m_param->bFrameAdaptive == X265_B_ADAPT_FAST)
         {
             CostEstimateGroup estGroup(*this, frames);
@@ -2345,6 +2549,87 @@ void Lookahead::slicetypePath(Lowres **frames, int length, char(*best_paths)[X26
     memcpy(best_paths[length % (X265_BFRAME_MAX + 1)], paths[idx ^ 1], length);
 }
 
+
+int64_t Lookahead::slicetypePathCostQN7(Lowres **frames, char *path, int64_t threshold)
+{
+    int64_t cost = 0;
+    int loc = 1;
+    int cur_p = 0;
+
+    CostEstimateGroup estGroup(*this, frames);
+
+    path--; /* Since the 1st path element is really the second frame */
+    while (path[loc])
+    {
+        int next_p = loc;
+        /* Find the location of the next P-frame. */
+        while (path[next_p] != 'P')
+            next_p++;
+
+        /* Add the cost of the P-frame found above */
+        cost += estGroup.singleCost(cur_p, next_p, next_p);
+
+        /* Early terminate if the cost we have found is larger than the best path cost so far */
+        if (cost > threshold)
+            break;
+
+        if (m_param->bBPyramid && next_p - cur_p > 4)
+        {
+            int middle = cur_p + (next_p - cur_p) / 2;
+            cost += estGroup.singleCost(cur_p, next_p, middle);
+        }
+//        else
+//        {
+//            for (int next_b = loc; next_b < next_p && cost < threshold; next_b++)
+//                cost += estGroup.singleCost(cur_p, next_p, next_b);
+//        }
+
+        loc = next_p + 1;
+        cur_p = next_p;
+    }
+
+    return cost;
+}
+int64_t Lookahead::slicetypePathCostQN15(Lowres **frames, char *path, int64_t threshold)
+{
+    int64_t cost = 0;
+    int loc = 1;
+    int cur_p = 0;
+
+    CostEstimateGroup estGroup(*this, frames);
+
+    path--; /* Since the 1st path element is really the second frame */
+    while (path[loc])
+    {
+        int next_p = loc;
+        /* Find the location of the next P-frame. */
+        while (path[next_p] != 'P')
+            next_p++;
+
+        /* Add the cost of the P-frame found above */
+        cost += estGroup.singleCost(cur_p, next_p, next_p);
+
+        /* Early terminate if the cost we have found is larger than the best path cost so far */
+        if (cost > threshold)
+            break;
+
+        if (m_param->bBPyramid && next_p - cur_p > 8)
+        {
+            int middle = cur_p + (next_p - cur_p) / 2;
+            cost += estGroup.singleCost(cur_p, next_p, middle);
+        }
+//        else
+//        {
+//            for (int next_b = loc; next_b < next_p && cost < threshold; next_b++)
+//                cost += estGroup.singleCost(cur_p, next_p, next_b);
+//        }
+
+        loc = next_p + 1;
+        cur_p = next_p;
+    }
+
+    return cost;
+}
 int64_t Lookahead::slicetypePathCost(Lowres **frames, char *path, int64_t threshold)
 {
     int64_t cost = 0;
@@ -2378,6 +2663,143 @@ int64_t Lookahead::slicetypePathCost(Lowres **frames, char *path, int64_t thresh
 
             for (int next_b = middle + 1; next_b < next_p && cost < threshold; next_b++)
                 cost += estGroup.singleCost(middle, next_p, next_b);
+        }
+        else
+        {
+            for (int next_b = loc; next_b < next_p && cost < threshold; next_b++)
+                cost += estGroup.singleCost(cur_p, next_p, next_b);
+        }
+
+        loc = next_p + 1;
+        cur_p = next_p;
+    }
+
+    return cost;
+}
+
+int64_t Lookahead::slicetypePathCostQN(Lowres **frames, char *path, int64_t threshold)
+{
+    int64_t cost = 0;
+    int loc = 1;
+    int cur_p = 0;
+
+    CostEstimateGroup estGroup(*this, frames);
+
+    path--; /* Since the 1st path element is really the second frame */
+    while (path[loc])
+    {
+        int next_p = loc;
+        /* Find the location of the next P-frame. */
+        while (path[next_p] != 'P')
+            next_p++;
+
+        /* Add the cost of the P-frame found above */
+        cost += estGroup.singleCost(cur_p, next_p, next_p);
+
+        /* Early terminate if the cost we have found is larger than the best path cost so far */
+        if (cost > threshold)
+            break;
+
+        if (m_param->bBPyramid && next_p - cur_p > 2)
+        {
+            int bframes = next_p - cur_p - 1;//bframes
+            int startIndx = (bframes == 16) ? 3 : 2;
+            int midIndx = startIndx;
+            int middle = bframesIndx_HM[bframes][midIndx] + loc-1;
+            cost += estGroup.singleCost(cur_p, next_p, middle);
+
+            int prevRef = -1;
+            int nextRef = -1; 
+            int i = 0,j =  0;
+            int cur_b = 0;
+            //计算中间b帧(middle)之前的代价
+            for (i = startIndx+1; bframesIndx_HM[bframes][i] > 0 && bframesIndx_HM[bframes][i] + loc-1 < middle && cost < threshold; i++)
+            {
+                j = i-1;
+                while(j>=0)
+                {
+                    //后向参考帧
+                    if(nextRef == -1 && bframesIndx_HM[bframes][j] > bframesIndx_HM[bframes][i])
+                    {
+                        if(j > 1)
+                        {
+                           if(bframesIndx_HM[bframes][j] % 2 == 0)
+                           {
+                               nextRef = bframesIndx_HM[bframes][j] + loc-1;
+                           }
+                        }
+                        else   
+                          nextRef = bframesIndx_HM[bframes][j] + loc-1;
+                    }
+                    //前向参考帧
+                    if(prevRef == -1 && bframesIndx_HM[bframes][j] < bframesIndx_HM[bframes][i] && (bframesIndx_HM[bframes][j]+loc-1) <= middle)
+                    {
+                        if(bframesIndx_HM[bframes][j] % 2 == 0)
+                        prevRef = bframesIndx_HM[bframes][j] + loc-1;
+                    }
+                    if(nextRef != -1 && prevRef != -1)
+                    {
+                        break;
+                    }
+                    j--;
+                }
+                if(prevRef == -1 || nextRef == -1)
+                { 
+                     printf("prevRef %d nextRef %d, error !!!! \n",prevRef ,nextRef);
+                     continue;
+                }
+                cur_b = bframesIndx_HM[bframes][i] + loc-1;
+                cost += estGroup.singleCost(prevRef, nextRef, cur_b);
+                prevRef = -1;
+                nextRef = -1; 
+            } 
+
+            prevRef = -1;
+            nextRef = -1; 
+            
+            //计算中间b帧(middle)之后的代价
+            cur_b = 0;
+            for (;i <= X265_BFRAME_MAX + 1 && bframesIndx_HM[bframes][i] > 0 && bframesIndx_HM[bframes][i] + loc-1 < next_p && cost < threshold; i++)
+            {
+                j = i-1;
+                while(j>=0)
+                {
+                    //后向参考帧
+                    if(nextRef == -1 && bframesIndx_HM[bframes][j] > bframesIndx_HM[bframes][i])
+                    {
+                        //if (j > 1 && (bframesIndx_HM[bframes][j] % 2 == 0))
+                        if(j > 1)
+                        {
+                           if(bframesIndx_HM[bframes][j] % 2 == 0)
+                           {
+                               nextRef = bframesIndx_HM[bframes][j] + loc-1;
+                           }
+                        }
+                        else   
+                           nextRef = bframesIndx_HM[bframes][j] + loc-1;
+                    }
+                    //前向参考帧
+                    if(prevRef == -1 && bframesIndx_HM[bframes][j] < bframesIndx_HM[bframes][i] && (bframesIndx_HM[bframes][j] +loc-1) >= middle)
+                    {
+                        if (bframesIndx_HM[bframes][j] % 2 == 0)
+                        prevRef = bframesIndx_HM[bframes][j] + loc-1;
+                    }
+                    if(nextRef != -1 && prevRef != -1)
+                    {
+                        break;
+                    }
+                    j--;
+                }
+                if(prevRef == -1 || nextRef == -1)
+                { 
+                     printf("prevRef %d nextRef %d, error !!!! \n",prevRef ,nextRef);
+                     continue;
+                }
+                cur_b = bframesIndx_HM[bframes][i] + loc-1;
+                cost += estGroup.singleCost(prevRef, nextRef, cur_b);
+                prevRef = -1;
+                nextRef = -1; 
+            } 
         }
         else
         {
@@ -2540,6 +2962,43 @@ void Lookahead::cuTree(Lowres **frames, int numframes, bool bIntra)
             int middle = (bframes + 1) / 2 + curnonb;
             estGroup.singleCost(curnonb, lastnonb, middle);
             memset(frames[middle]->propagateCost, 0, m_cuCount * sizeof(uint16_t));
+            // 试图按照参考帧结构去调节cutree，并不太准确，增加了复杂度，与其这样，不如不使用了
+#if 0
+            for (int part = 0; part < 2; part++)
+            {
+                int midPart = 0, p0, p1;
+                if (part == 0)
+                {
+                    midPart = curnonb + (bframes + 1) / 4;
+                    p0 = curnonb;
+                    p1 = middle;
+                } else
+                {
+                    p0 = middle;
+                    p1 = lastnonb;
+                    midPart = middle + (bframes + 1) / 4;
+                }
+                if (p0 < midPart )
+                {
+                    estGroup.singleCost(p0, p1, midPart);
+                    memset(frames[midPart]->propagateCost, 0, m_cuCount * sizeof(uint16_t));
+                    if ((p0 + 1) < midPart ) // 目前只有两种case，一种是p0 midpart p1 连续，另一种是 p0 和midpart之间还有1个b帧
+                    {
+                        // poc == 1 && poc == 3
+                        estGroup.singleCost(p0, midPart, p0 + 1);
+                        memset(frames[p0 + 1]->propagateCost, 0, m_cuCount * sizeof(uint16_t));
+                        estimateCUPropagate(frames, averageDuration, p0, midPart, p0 + 1, 0);
+
+                        estGroup.singleCost(midPart, p1, p1 - 1);
+                        memset(frames[p1 - 1]->propagateCost, 0, m_cuCount * sizeof(uint16_t));
+                        estimateCUPropagate(frames, averageDuration, midPart, p1, p1 - 1, 0);
+                    }
+                    estimateCUPropagate(frames, averageDuration, p0, p1, midPart, 1);
+                }
+
+            }
+            i = curnonb;
+#else
             while (i > curnonb)
             {
                 int p0 = i > middle ? middle : curnonb;
@@ -2551,7 +3010,7 @@ void Lookahead::cuTree(Lowres **frames, int numframes, bool bIntra)
                 }
                 i--;
             }
-
+#endif
             estimateCUPropagate(frames, averageDuration, curnonb, lastnonb, middle, 1);
         }
         else

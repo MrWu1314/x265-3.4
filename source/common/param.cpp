@@ -469,10 +469,37 @@ int x265_param_default_preset(x265_param* param, const char* preset, const char*
         }
         else if (!strcmp(preset, "medium"))
         {
+            param->qnOptBAdaptive                      = 1;
+            param->qnOptBAdaptive7                     = 0; 
+            param->qnOptBRef                           = 1;
+            if (param->qnOptBAdaptive)
+            {
+                param->bFrameAdaptive = X265_B_ADAPT_QN;
+            }
+            if (param->qnOptBAdaptive7)
+            {
+                param->bFrameAdaptive = X265_B_ADAPT_7_QN;
+                if (param->bframes != 7 && param->bframes != 15)
+                    param->bframes = 15; //这种模式下，默认bframes 只能设置为7 或者 15
+                param->lookaheadDepth = 33;
+            }
             /* defaults */
         }
         else if (!strcmp(preset, "slow"))
         {
+            param->qnOptBAdaptive                      = 0;
+            param->qnOptBAdaptive7                     = 1; 
+            param->qnOptBRef                           = 1;
+            if (param->qnOptBAdaptive)
+            {
+                param->bFrameAdaptive = X265_B_ADAPT_QN;
+            }
+            if (param->qnOptBAdaptive7)
+            {
+                param->bFrameAdaptive = X265_B_ADAPT_7_QN;
+                if (param->bframes != 7 && param->bframes != 15)
+                    param->bframes = 15; //这种模式下，默认bframes 只能设置为7 或者 15
+            }
             param->limitReferences = 3;
             param->bEnableEarlySkip = 0;
             param->bIntraInBFrames = 0;
@@ -1680,8 +1707,23 @@ int x265_check_params(x265_param* param)
           "Valid quality based range: -qpBDOffsetY to 51");
     CHECK(param->rc.rfConstantMin < -6 * (param->internalBitDepth - 8) || param->rc.rfConstantMin > 51,
           "Valid quality based range: -qpBDOffsetY to 51");
-    CHECK(param->bFrameAdaptive < 0 || param->bFrameAdaptive > 2,
-          "Valid adaptive b scheduling values 0 - none, 1 - fast, 2 - full");
+    if (param->qnOptBAdaptive)
+    {
+        CHECK(param->bFrameAdaptive < 0 || param->bFrameAdaptive > 4,
+            "Valid adaptive b scheduling values 0 - none, 1 - fast, 2 - full,3 - qiniu");
+    }
+
+    if (param->qnOptBAdaptive7)
+    {
+        CHECK(param->bFrameAdaptive < 0 || param->bFrameAdaptive > 5,
+            "Valid adaptive b scheduling values 0 - none, 1 - fast, 2 - full,3 - qiniu");
+    }
+    else if (0 == param->qnOptBAdaptive)
+    {
+        CHECK(param->bFrameAdaptive < 0 || param->bFrameAdaptive > 2,
+            "Valid adaptive b scheduling values 0 - none, 1 - fast, 2 - full");
+    }
+
     CHECK(param->logLevel<-1 || param->logLevel> X265_LOG_FULL,
           "Valid Logging level -1:none 0:error 1:warning 2:info 3:debug 4:full");
     CHECK(param->scenecutThreshold < 0,
@@ -2302,6 +2344,9 @@ void x265_copy_params(x265_param* dst, x265_param* src)
     dst->frameNumThreads = src->frameNumThreads;
     if (src->numaPools) dst->numaPools = strdup(src->numaPools);
     else dst->numaPools = NULL;
+    dst->qnOptBAdaptive                      = src->qnOptBAdaptive;
+    dst->qnOptBAdaptive7                     = src->qnOptBAdaptive7; 
+    dst->qnOptBRef                           = src->qnOptBRef;
 
     dst->bEnableWavefront = src->bEnableWavefront;
     dst->bDistributeModeAnalysis = src->bDistributeModeAnalysis;

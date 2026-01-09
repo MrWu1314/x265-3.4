@@ -549,7 +549,8 @@ typedef enum
 #define X265_B_ADAPT_NONE       0
 #define X265_B_ADAPT_FAST       1
 #define X265_B_ADAPT_TRELLIS    2
-
+#define X265_B_ADAPT_QN         3
+#define X265_B_ADAPT_7_QN       4
 #define X265_REF_LIMIT_DEPTH    1
 #define X265_REF_LIMIT_CU       2
 
@@ -1909,6 +1910,9 @@ typedef struct x265_param
 
     /* Maxrate that could be signaled to the decoder. Default 0. API only. */
     int      decoderVbvMaxRate;
+    int      qnOptBAdaptive;
+    int      qnOptBAdaptive7; 
+    int      qnOptBRef;
 } x265_param;
 
 /* x265_param_alloc:
