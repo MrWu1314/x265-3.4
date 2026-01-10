@@ -1606,41 +1606,6 @@ SplitData Analysis::compressInterCU_rd0_4(const CUData& parentCTU, const CUGeom&
                 {
                     if (m_param->optFastInterModeSelect)
                     {
-                        // if (!md.bestMode || bestInter->sa8dCost < md.bestMode->sa8dCost)
-                        // {
-                        //     md.bestMode = bestInter;
-                        // }
-    
-                        // if (bTryIntra || md.bestMode->sa8dCost == MAX_INT64)
-                        // {
-                        //     if (!m_param->limitReferences || splitIntra)
-                        //     {
-                        //         ProfileCounter(parentCTU, totalIntraCU[cuGeom.depth]);
-                        //         md.pred[PRED_INTRA].cu.initSubCU(parentCTU, cuGeom, qp);
-                        //         checkIntraInInter(md.pred[PRED_INTRA], cuGeom);
-                        //         if (md.pred[PRED_INTRA].sa8dCost < md.bestMode->sa8dCost)
-                        //         {
-                        //             md.bestMode = &md.pred[PRED_INTRA];
-                        //             encodeIntraInInter(*md.bestMode, cuGeom);
-                        //         }
-                        //     }
-                        //     else
-                        //     {
-                        //         ProfileCounter(parentCTU, skippedIntraCU[cuGeom.depth]);
-                        //     }
-                        // }
-    
-                        // if ((!md.bestMode->cu.m_mergeFlag[0]) && md.bestMode->cu.isInter(0))
-                        // {
-                        //     /* finally code the best mode selected from SA8D costs */
-                        //     uint32_t numPU = md.bestMode->cu.getNumPartInter(0);
-                        //     for (uint32_t puIdx = 0; puIdx < numPU; puIdx++)
-                        //     {
-                        //         PredictionUnit pu(md.bestMode->cu, cuGeom, puIdx);
-                        //         motionCompensation(md.bestMode->cu, pu, md.bestMode->predYuv, false, true);
-                        //     }
-                        //     encodeResAndCalcRdInterCU(*md.bestMode, cuGeom);
-                        // }
                         /* SA8D choice between merge/skip, inter, bidir, and intra */
                         if ((!md.bestMode) || (bestInter->sa8dCost < md.bestMode->sa8dCost))
                         {
